@@ -1,0 +1,594 @@
+{
+  "name": "AI-секретарь: Яндекс.Почта → LLM → MAX",
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "inbox@example.ru",
+        "postProcessAction": "read",
+        "options": {
+          "downloadAttachments": true
+        }
+      },
+      "id": "5f12e25f-59fc-47f2-a2ca-09a167435a73",
+      "name": "Яндекс.Почта (IMAP)",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "notes": "Два ящика: основной и второй рабочий"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "cond-att",
+              "leftValue": "={{ ($json.attachments || []).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d0f4a346-b918-401d-9721-91eb4e4cff9e",
+      "name": "Есть вложение?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        280,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://ocr.example/api/v1/parse",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"file\": \"{{ $binary.data }}\",\n  \"lang\": \"rus+eng\",\n  \"types\": [\"pdf\", \"docx\", \"image\"]\n}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "915f2cb9-c2f8-4703-bfd6-490a4e5e6b27",
+      "name": "OCR вложений",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        560,
+        -220
+      ],
+      "notes": "Tesseract для PDF/сканов, извлечение текста из DOCX"
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "subject",
+              "value": "={{ $json.subject }}",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "from",
+              "value": "={{ $json.from }}",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "body",
+              "value": "={{ $json.text || $json.textPlain || \"\" }}",
+              "type": "string"
+            },
+            {
+              "id": "a4",
+              "name": "attachments_text",
+              "value": "={{ $node[\"OCR вложений\"].json.text || \"\" }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a0fc5772-841c-4ab2-bc36-4a9b37322420",
+      "name": "Собрать письмо",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        560,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://llm-provider/v1/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o-mini\",\n  \"response_format\": { \"type\": \"json_object\" },\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"{{ $env.SYSTEM_PROMPT }}\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify($json) }} }\n  ]\n}",
+        "options": {
+          "timeout": 90000
+        }
+      },
+      "id": "13df3412-c983-4fe4-8e9b-1aa6b3e27f0d",
+      "name": "LLM: разбор письма",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        840,
+        0
+      ],
+      "notes": "Промпт заказчика; на выходе JSON: summary, deadline, status, draft"
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b1",
+              "name": "summary",
+              "value": "={{ JSON.parse($json.choices[0].message.content).summary }}",
+              "type": "string"
+            },
+            {
+              "id": "b2",
+              "name": "deadline",
+              "value": "={{ JSON.parse($json.choices[0].message.content).deadline }}",
+              "type": "string"
+            },
+            {
+              "id": "b3",
+              "name": "status",
+              "value": "={{ JSON.parse($json.choices[0].message.content).status }}",
+              "type": "string"
+            },
+            {
+              "id": "b4",
+              "name": "reply_to",
+              "value": "={{ JSON.parse($json.choices[0].message.content).reply_to }}",
+              "type": "string"
+            },
+            {
+              "id": "b5",
+              "name": "draft",
+              "value": "={{ JSON.parse($json.choices[0].message.content).draft }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1088138e-f5a2-49af-a255-1f28b05f0f5d",
+      "name": "Разобрать ответ LLM",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1120,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://botapi.max.ru/messages",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "access_token",
+              "value": "={{ $env.MAX_BOT_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"user_id\": {{ $env.MAX_USER_ID }},\n  \"text\": \"📩 {{ $node[\"Собрать письмо\"].json.subject }}\\n\\n{{ $json.summary }}\\n\\nДедлайн: {{ $json.deadline }}\\nСтатус: {{ $json.status }}\\n\\nЧерновик:\\n{{ $json.draft }}\",\n  \"keyboard\": { \"inline_keyboard\": [[\n    { \"text\": \"Отправить ответ\", \"payload\": \"send\" },\n    { \"text\": \"Дополнить / изменить\", \"payload\": \"edit\" },\n    { \"text\": \"Не отвечать\", \"payload\": \"skip\" }\n  ]] }\n}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "9af73f9c-11a2-4154-a48f-64f508506705",
+      "name": "MAX: сводка + 3 кнопки",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1400,
+        0
+      ],
+      "notes": "Только ваш User ID; токен бота из MAX"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "max-callback",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "f0f89823-ca0d-4c1e-85dd-4b5fd942dcc7",
+      "name": "Кнопка нажата",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        280,
+        460
+      ],
+      "webhookId": "b859a7d2-3246-4a85-8f91-825ddb2cf2bf"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-send",
+                    "leftValue": "={{ $json.payload }}",
+                    "rightValue": "send",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Отправить"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-edit",
+                    "leftValue": "={{ $json.payload }}",
+                    "rightValue": "edit",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Дополнить"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose"
+                },
+                "conditions": [
+                  {
+                    "id": "r-skip",
+                    "leftValue": "={{ $json.payload }}",
+                    "rightValue": "skip",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Не отвечать"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b8eeacd6-44af-4fd9-84fc-b9c84536dfb7",
+      "name": "Что нажали",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        560,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "inbox@example.ru",
+        "toEmail": "={{ $json.reply_to }}",
+        "subject": "Re: {{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.draft }}",
+        "options": {}
+      },
+      "id": "1b0b4316-482e-4834-bb6e-558b6a9aa57b",
+      "name": "SMTP: отправить ответ",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        840,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://llm-provider/v1/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"gpt-4o-mini\",\n  \"messages\": [\n    { \"role\": \"system\", \"content\": \"Перепиши черновик с учётом комментария.\" },\n    { \"role\": \"user\", \"content\": {{ JSON.stringify($json) }} }\n  ]\n}",
+        "options": {}
+      },
+      "id": "0a5143c3-c515-47e6-8c2c-cd576651aa0d",
+      "name": "LLM: переписать черновик",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://botapi.max.ru/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"user_id\": {{ $env.MAX_USER_ID }},\n  \"text\": \"Обновлённый черновик:\\n\\n{{ $json.draft }}\"\n}",
+        "options": {}
+      },
+      "id": "f25b0175-52b8-4e11-88c6-519e292dcf03",
+      "name": "MAX: новый черновик",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1180,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://botapi.max.ru/messages",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"user_id\": {{ $env.MAX_USER_ID }},\n  \"text\": \"Письмо закрыто без ответа.\"\n}",
+        "options": {}
+      },
+      "id": "e6ad5bd9-70f7-48f8-8574-4525d6dc00ca",
+      "name": "MAX: закрыть",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        780
+      ]
+    },
+    {
+      "parameters": {
+        "width": 300,
+        "height": 130,
+        "content": "## 1. Приём писем\nДва ящика Яндекс.Почты по IMAP.\nПароли приложений, папка INBOX."
+      },
+      "id": "8745f16e-6c92-4779-aed1-c50d74583639",
+      "name": "Заметка: приём",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "width": 330,
+        "height": 130,
+        "content": "## 2. Документы\nPDF, Word, сканы и фото —\nOCR, дальше текст уходит в LLM."
+      },
+      "id": "3aae2e73-b97b-4168-b909-de7d608fad84",
+      "name": "Заметка: OCR",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        450,
+        -420
+      ]
+    },
+    {
+      "parameters": {
+        "width": 350,
+        "height": 130,
+        "content": "## 3. Разбор письма\nСуть, дедлайн, статус и\nчерновик ответа по вашему промпту."
+      },
+      "id": "9e7f4232-438e-43cd-885a-b1bce835e369",
+      "name": "Заметка: LLM",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        760,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "width": 300,
+        "height": 130,
+        "content": "## 4. Сводка в MAX\nТолько ваш User ID.\nТри кнопки управления."
+      },
+      "id": "b1917548-ca6d-4d8e-99a0-15548b6d8841",
+      "name": "Заметка: MAX",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1240,
+        -220
+      ]
+    },
+    {
+      "parameters": {
+        "width": 360,
+        "height": 120,
+        "content": "## 5. Нажатие кнопки\nОтправить / дополнить / не отвечать.\nОтвет уходит с того же ящика."
+      },
+      "id": "872f5790-b4bc-4035-8e2a-69fed10f213d",
+      "name": "Заметка: кнопки",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1120,
+        810
+      ]
+    }
+  ],
+  "connections": {
+    "Яндекс.Почта (IMAP)": {
+      "main": [
+        [
+          {
+            "node": "Есть вложение?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Есть вложение?": {
+      "main": [
+        [
+          {
+            "node": "OCR вложений",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Собрать письмо",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OCR вложений": {
+      "main": [
+        [
+          {
+            "node": "Собрать письмо",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Собрать письмо": {
+      "main": [
+        [
+          {
+            "node": "LLM: разбор письма",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: разбор письма": {
+      "main": [
+        [
+          {
+            "node": "Разобрать ответ LLM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Разобрать ответ LLM": {
+      "main": [
+        [
+          {
+            "node": "MAX: сводка + 3 кнопки",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Кнопка нажата": {
+      "main": [
+        [
+          {
+            "node": "Что нажали",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Что нажали": {
+      "main": [
+        [
+          {
+            "node": "SMTP: отправить ответ",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "LLM: переписать черновик",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "MAX: закрыть",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LLM: переписать черновик": {
+      "main": [
+        [
+          {
+            "node": "MAX: новый черновик",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
